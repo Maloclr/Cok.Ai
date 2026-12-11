@@ -1,5 +1,6 @@
-
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 
 const PORT = process.env.PORT || 3000;
 const API_KEY = process.env.GEMINI_API_KEY;
@@ -16,14 +17,46 @@ const server = http.createServer((req, res) => {
     return res.end();
   }
 
-  if (req.url === '/' && req.method === 'GET') {
-    res.writeHead(200);
-    return res.end(JSON.stringify({
-      name: 'Cok AI',
-      status: 'online',
-      message: 'Bienvenue sur Cok AI !'
-    }));
+  if (req.method === 'GET' && !req.url.startsWith('/api/')) {
+  const pathname = new URL(req.url, 'http://localhost').pathname;
+
+  const filePath = pathname === '/'
+    ? path.join(__dirname, 'index.html')
+    : path.resolve(__dirname, '.' + pathname);
+
+  const root = path.resolve(__dirname);
+
+  if (!filePath.startsWith(root + path.sep)) {
+    res.writeHead(403);
+    return res.end(JSON.stringify({ error: 'Accès interdit' }));
   }
+
+  const types = {
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.json': 'application/json; charset=utf-8',
+    '.webmanifest': 'application/manifest+json',
+    '.png': 'image/png',
+    '.ico': 'image/x-icon'
+  };
+
+  fs.readFile(filePath, (error, content) => {
+    if (error) {
+      res.writeHead(404);
+      return res.end(JSON.stringify({ error: 'Fichier introuvable' }));
+    }
+
+    const extension = path.extname(filePath);
+    res.writeHead(200, {
+      'Content-Type': types[extension] || 'application/octet-stream'
+    });
+    res.end(content);
+  });
+
+  return;
+}
 
   if (req.url === '/api/chat' && req.method === 'POST') {
     let body = '';
