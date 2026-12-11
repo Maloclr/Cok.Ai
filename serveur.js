@@ -2,6 +2,8 @@
 const http = require('http');
 
 const PORT = process.env.PORT || 3000;
+const API_KEY = process.env.GEMINI_API_KEY;
+const MODEL = 'gemini-3.5-flash-lite';
 
 const server = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -28,20 +30,89 @@ const server = http.createServer((req, res) => {
 
     req.on('data', chunk => {
       body += chunk;
-    });
-
-    req.on('end', () => {
-      try {
-        JSON.parse(body);
-        res.writeHead(200);
-        res.end(JSON.stringify({
-          text: "Salut ! Je suis Cok AI. Mon serveur fonctionne, mais mon intelligence artificielle doit encore être connectée."
-        }));
-      } catch {
-        res.writeHead(400);
-        res.end(JSON.stringify({ error: 'Message invalide.' }));
+      if (body.length > 100000) {
+        req.destroy();
       }
     });
+
+    req.on('end', async () => {
+      try {
+        const data = JSON.parse(body);
+        const message = String(data.message || '').trim();
+
+        if (!message) {
+          res.writeHead(400);
+          return res.end(JSON.stringify({
+            error: 'Écris un message avant de l’envoyer.'
+          }));
+        }
+
+        if (!API_KEY) {
+          res.writeHead(500);
+          return res.end(JSON.stringify({
+            error: 'La clé Gemini manque dans la configuration du serveur.'
+          }));
+        }
+
+        const history = Array.isArray(data.history)
+          ? data.history.slice(-12)
+          : [];
+
+        const conversation = history.map(item => {
+          const role = item.role === 'assistant' ? 'Cok.Ai' : 'Utilisateur';
+          return role + ': ' + String(item.content || '').slice(0, 4000);
+        }).join('\n\n');
+
+        const response = await fetch(
+          'https://generativelanguage.googleapis.com/v1beta/interactions',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': API_KEY
+            },
+            body: JSON.stringify({
+              model: MODEL,
+              system_instruction:
+                'Tu es Cok.Ai, un assistant utile, clair, bienveillant et francophone. Tu expliques simplement et tu adaptes tes réponses à la question.',
+              input: conversation || message,
+              generation_config: {
+                max_output_tokens: 700
+              }
+            })
+          }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          console.error('Erreur Gemini :', response.status, result.error);
+          res.writeHead(502);
+          return res.end(JSON.stringify({
+            error: 'Gemini n’a pas pu répondre. Vérifie les quotas et la configuration.'
+          }));
+        }
+
+        const answer = result.output_text;
+
+        if (!answer) {
+          throw new Error('Réponse Gemini vide.');
+        }
+
+        res.writeHead(200);
+        res.end(JSON.stringify({ text: answer }));
+
+      } catch (error) {
+        console.error('Erreur serveur :', error.message);
+        if (!res.headersSent) {
+          res.writeHead(500);
+          res.end(JSON.stringify({
+            error: 'Une erreur est survenue pendant la réponse de Cok.Ai.'
+          }));
+        }
+      }
+    });
+
     return;
   }
 
@@ -52,5 +123,3 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Cok AI est lancé sur le port ${PORT}`);
 });
-
-
