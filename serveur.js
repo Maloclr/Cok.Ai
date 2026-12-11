@@ -1,3 +1,4 @@
+
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -7,7 +8,6 @@ const API_KEY = process.env.OPENAI_API_KEY;
 const MODEL = 'gpt-6.2-sol';
 
 const server = http.createServer((req, res) => {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -17,53 +17,81 @@ const server = http.createServer((req, res) => {
     return res.end();
   }
 
-  if (req.method === 'GET' && !req.url.startsWith('/api/')) {
-  const pathname = new URL(req.url, 'http://localhost').pathname;
+  const pathname = new URL(
+    req.url,
+    'http://localhost'
+  ).pathname;
 
-  const filePath = pathname === '/'
-    ? path.join(__dirname, 'index.html')
-    : path.resolve(__dirname, '.' + pathname);
+  // Affichage du site
+  if (req.method === 'GET' && !pathname.startsWith('/api/')) {
+    const filePath = pathname === '/'
+      ? path.join(__dirname, 'index.html')
+      : path.resolve(__dirname, '.' + pathname);
 
-  const root = path.resolve(__dirname);
+    const root = path.resolve(__dirname);
 
-  if (!filePath.startsWith(root + path.sep)) {
-    res.writeHead(403);
-    return res.end(JSON.stringify({ error: 'Accès interdit' }));
-  }
-
-  const types = {
-    '.html': 'text/html; charset=utf-8',
-    '.css': 'text/css; charset=utf-8',
-    '.js': 'application/javascript; charset=utf-8',
-    '.svg': 'image/svg+xml',
-    '.json': 'application/json; charset=utf-8',
-    '.webmanifest': 'application/manifest+json',
-    '.png': 'image/png',
-    '.ico': 'image/x-icon'
-  };
-
-  fs.readFile(filePath, (error, content) => {
-    if (error) {
-      res.writeHead(404);
-      return res.end(JSON.stringify({ error: 'Fichier introuvable' }));
+    if (!filePath.startsWith(root + path.sep)) {
+      res.writeHead(403, {
+        'Content-Type': 'application/json; charset=utf-8'
+      });
+      return res.end(JSON.stringify({
+        error: 'Accès interdit'
+      }));
     }
 
-    const extension = path.extname(filePath);
-    res.writeHead(200, {
-      'Content-Type': types[extension] || 'application/octet-stream'
+    const types = {
+      '.html': 'text/html; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.js': 'application/javascript; charset=utf-8',
+      '.svg': 'image/svg+xml',
+      '.json': 'application/json; charset=utf-8',
+      '.webmanifest': 'application/manifest+json',
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.ico': 'image/x-icon'
+    };
+
+    fs.readFile(filePath, (error, content) => {
+      if (error) {
+        res.writeHead(404, {
+          'Content-Type': 'application/json; charset=utf-8'
+        });
+        return res.end(JSON.stringify({
+          error: 'Fichier introuvable'
+        }));
+      }
+
+      const extension = path.extname(filePath);
+
+      res.writeHead(200, {
+        'Content-Type':
+          types[extension] || 'application/octet-stream'
+      });
+
+      res.end(content);
     });
-    res.end(content);
-  });
 
-  return;
-}
+    return;
+  }
 
-  if (req.url === '/api/chat' && req.method === 'POST') {
+  // API de discussion
+  if (pathname === '/api/chat' && req.method === 'POST') {
+    res.setHeader(
+      'Content-Type',
+      'application/json; charset=utf-8'
+    );
+
     let body = '';
 
     req.on('data', chunk => {
       body += chunk;
+
       if (body.length > 100000) {
+        res.writeHead(413);
+        res.end(JSON.stringify({
+          error: 'Message trop volumineux.'
+        }));
         req.destroy();
       }
     });
@@ -83,7 +111,7 @@ const server = http.createServer((req, res) => {
         if (!API_KEY) {
           res.writeHead(500);
           return res.end(JSON.stringify({
-            error: 'La clé Gemini manque dans la configuration du serveur.'
+            error: 'La clé OpenAI manque dans Render.'
           }));
         }
 
@@ -91,28 +119,39 @@ const server = http.createServer((req, res) => {
           ? data.history.slice(-12)
           : [];
 
-        const conversation = history.map(item => {
-          const role = item.role === 'assistant' ? 'Cok.Ai' : 'Utilisateur';
-          return role + ': ' + String(item.content || '').slice(0, 4000);
-        }).join('\n\n');
+        const input = history
+          .filter(item =>
+            item &&
+            (item.role === 'user' || item.role === 'assistant')
+          )
+          .map(item => ({
+            role: item.role,
+            content: String(
+              item.content || item.text || ''
+            ).slice(0, 4000)
+          }))
+          .filter(item => item.content.trim() !== '');
+
+        // Ajouter le message actuel
+        input.push({
+          role: 'user',
+          content: message
+        });
 
         const response = await fetch(
-          'https://generativelanguage.googleapis.com/v1beta/interactions',
+          'https://api.openai.com/v1/responses',
           {
             method: 'POST',
-           headers: {
+            headers: {
               'Content-Type': 'application/json',
-              'x-goog-api-key': API_KEY,
-              'Api-Revision': '2026-05-20'
+              'Authorization': `Bearer ${API_KEY}`
             },
             body: JSON.stringify({
               model: MODEL,
-              system_instruction:
+              instructions:
                 'Tu es Cok.Ai, un assistant utile, clair, bienveillant et francophone. Tu expliques simplement et tu adaptes tes réponses à la question.',
-              input: conversation || message,
-              generation_config: {
-                max_output_tokens: 700
-              }
+              input: input,
+              max_output_tokens: 700
             })
           }
         );
@@ -120,24 +159,46 @@ const server = http.createServer((req, res) => {
         const result = await response.json();
 
         if (!response.ok) {
-          console.error('Erreur Gemini :', response.status, JSON.stringify(result));
+          console.error(
+            'Erreur OpenAI :',
+            response.status,
+            JSON.stringify(result)
+          );
+
           res.writeHead(502);
           return res.end(JSON.stringify({
-            error: 'Gemini n’a pas pu répondre. Vérifie les quotas et la configuration.'
+            error: 'OpenAI n’a pas pu répondre. Vérifie la configuration et les quotas.'
           }));
         }
 
-        const answer = result.output_text;
+        // Récupérer le texte de la réponse
+        const answer = (result.output || [])
+          .filter(item => item.type === 'message')
+          .flatMap(item => item.content || [])
+          .filter(item => item.type === 'output_text')
+          .map(item => item.text)
+          .join('\n');
 
         if (!answer) {
-          throw new Error('Réponse Gemini vide.');
+          console.error(
+            'Réponse OpenAI sans texte :',
+            JSON.stringify(result)
+          );
+
+          throw new Error('Réponse OpenAI vide.');
         }
 
         res.writeHead(200);
-        res.end(JSON.stringify({ text: answer }));
+        res.end(JSON.stringify({
+          text: answer
+        }));
 
       } catch (error) {
-        console.error('Erreur serveur :', error.message);
+        console.error(
+          'Erreur serveur :',
+          error.message
+        );
+
         if (!res.headersSent) {
           res.writeHead(500);
           res.end(JSON.stringify({
@@ -150,10 +211,16 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  res.writeHead(404);
-  res.end(JSON.stringify({ error: 'Page introuvable' }));
+  res.writeHead(404, {
+    'Content-Type': 'application/json; charset=utf-8'
+  });
+
+  res.end(JSON.stringify({
+    error: 'Page introuvable'
+  }));
 });
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Cok AI est lancé sur le port ${PORT}`);
 });
+
