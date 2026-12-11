@@ -100,9 +100,10 @@ const server = http.createServer((req, res) => {
           'https://generativelanguage.googleapis.com/v1beta/interactions',
           {
             method: 'POST',
-            headers: {
+           headers: {
               'Content-Type': 'application/json',
-              'x-goog-api-key': API_KEY
+              'x-goog-api-key': API_KEY,
+              'Api-Revision': '2026-05-20'
             },
             body: JSON.stringify({
               model: MODEL,
@@ -119,7 +120,7 @@ const server = http.createServer((req, res) => {
         const result = await response.json();
 
         if (!response.ok) {
-          console.error('Erreur Gemini :', response.status, result.error);
+          console.error('Erreur Gemini :', response.status, JSON.stringify(result));
           res.writeHead(502);
           return res.end(JSON.stringify({
             error: 'Gemini n’a pas pu répondre. Vérifie les quotas et la configuration.'
