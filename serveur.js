@@ -4,8 +4,8 @@ const fs = require('fs');
 const path = require('path');
 
 const PORT = process.env.PORT || 3000;
-const API_KEY = process.env.OPENAI_API_KEY;
-const MODEL = 'gpt-6.2-sol';
+const API_KEY = process.env.GEMINI_API_KEY;
+const MODEL = 'gemini-3.8-flash';
 
 const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -31,9 +31,7 @@ const server = http.createServer((req, res) => {
     const root = path.resolve(__dirname);
 
     if (!filePath.startsWith(root + path.sep)) {
-      res.writeHead(403, {
-        'Content-Type': 'application/json; charset=utf-8'
-      });
+      res.writeHead(403);
       return res.end(JSON.stringify({
         error: 'Accès interdit'
       }));
@@ -54,9 +52,7 @@ const server = http.createServer((req, res) => {
 
     fs.readFile(filePath, (error, content) => {
       if (error) {
-        res.writeHead(404, {
-          'Content-Type': 'application/json; charset=utf-8'
-        });
+        res.writeHead(404);
         return res.end(JSON.stringify({
           error: 'Fichier introuvable'
         }));
@@ -75,7 +71,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // API de discussion
+  // API de discussion Gemini
   if (pathname === '/api/chat' && req.method === 'POST') {
     res.setHeader(
       'Content-Type',
@@ -111,47 +107,57 @@ const server = http.createServer((req, res) => {
         if (!API_KEY) {
           res.writeHead(500);
           return res.end(JSON.stringify({
-            error: 'La clé OpenAI manque dans Render.'
+            error: 'La clé Gemini manque dans Render.'
           }));
         }
 
+        // Récupération de l'historique
         const history = Array.isArray(data.history)
           ? data.history.slice(-12)
           : [];
 
-        const input = history
+        const conversation = history
           .filter(item =>
             item &&
             (item.role === 'user' || item.role === 'assistant')
           )
-          .map(item => ({
-            role: item.role,
-            content: String(
+          .map(item => {
+            const role = item.role === 'assistant'
+              ? 'Cok.Ai'
+              : 'Utilisateur';
+
+            const content = String(
               item.content || item.text || ''
-            ).slice(0, 4000)
-          }))
-          .filter(item => item.content.trim() !== '');
+            ).slice(0, 4000);
 
-        // Ajouter le message actuel
-        input.push({
-          role: 'user',
-          content: message
-        });
+            return role + ': ' + content;
+          })
+          .filter(item => item.trim() !== '')
+          .join('\n\n');
 
+        // Ajouter le nouveau message
+        const input = conversation
+          ? conversation + '\n\nUtilisateur: ' + message
+          : message;
+
+        // Appel à Google Gemini
         const response = await fetch(
-          'https://api.openai.com/v1/responses',
+          'https://generativelanguage.googleapis.com/v1beta/interactions',
           {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              'Authorization': `Bearer ${API_KEY}`
+              'x-goog-api-key': API_KEY,
+              'Api-Revision': '2026-05-20'
             },
             body: JSON.stringify({
               model: MODEL,
-              instructions:
+              system_instruction:
                 'Tu es Cok.Ai, un assistant utile, clair, bienveillant et francophone. Tu expliques simplement et tu adaptes tes réponses à la question.',
               input: input,
-              max_output_tokens: 700
+              generation_config: {
+                max_output_tokens: 700
+              }
             })
           }
         );
@@ -160,32 +166,32 @@ const server = http.createServer((req, res) => {
 
         if (!response.ok) {
           console.error(
-            'Erreur OpenAI :',
+            'Erreur Gemini :',
             response.status,
             JSON.stringify(result)
           );
 
           res.writeHead(502);
           return res.end(JSON.stringify({
-            error: 'OpenAI n’a pas pu répondre. Vérifie la configuration et les quotas.'
+            error: 'Gemini ne peut pas répondre. Vérifie la clé API et les quotas.'
           }));
         }
 
-        // Récupérer le texte de la réponse
-        const answer = (result.output || [])
-          .filter(item => item.type === 'message')
-          .flatMap(item => item.content || [])
-          .filter(item => item.type === 'output_text')
-          .map(item => item.text)
-          .join('\n');
+        const answer = result.output_text ||
+          (result.steps || [])
+            .filter(step => step.type === 'model_output')
+            .flatMap(step => step.content || [])
+            .filter(item => item.type === 'text')
+            .map(item => item.text)
+            .join('\n');
 
         if (!answer) {
           console.error(
-            'Réponse OpenAI sans texte :',
+            'Réponse Gemini vide :',
             JSON.stringify(result)
           );
 
-          throw new Error('Réponse OpenAI vide.');
+          throw new Error('Réponse Gemini vide.');
         }
 
         res.writeHead(200);
@@ -223,4 +229,3 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Cok AI est lancé sur le port ${PORT}`);
 });
-
